@@ -17,6 +17,7 @@ COST_TARGET = 0.85
 EXPLORATION = 0.12
 LEARNING_RATE = 0.18
 COMPETING_BUDGET = 240
+SLOT_MS = 1.0  # Time to send one packet. Fixed, so winning more slots doesn't mean sending faster.
 
 
 @dataclass(frozen=True)
@@ -90,10 +91,11 @@ def transmit(client, action, allocation, settings, round_number):
     latency_ms = 4 if tcp else 1
     next_loss = Random(f"{settings.seed}:loss:{round_number}:{client}").random
 
-    # Each booked slot is a send opportunity. A failed TCP attempt can be
-    # retried once its modeled feedback delay has elapsed, using another slot.
+    # Each booked slot is a send opportunity lasting SLOT_MS, back to back from
+    # the start of the round. A failed TCP attempt can be retried once its
+    # modeled feedback delay has elapsed, using another slot.
     for slot in range(allocation):
-        time_ms = (slot + 0.5) * settings.deadline_ms / allocation
+        time_ms = (slot + 0.5) * SLOT_MS
         if unsent:
             unsent -= 1
             first_attempt = True
