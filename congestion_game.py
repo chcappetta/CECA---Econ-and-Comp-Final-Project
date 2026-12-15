@@ -22,7 +22,10 @@ congestion_report.html (between the DATA markers) so the page shows this exact r
 import argparse
 import json
 import math
+import os
 import re
+import time
+from concurrent.futures import ProcessPoolExecutor
 from collections import deque
 from datetime import datetime
 from dataclasses import asdict, dataclass, replace
@@ -305,19 +308,31 @@ def summarize_cell(samples):
     return out
 
 
-def play_all(cfg, seeds, keep_seeds=False):
+def _play(job):
+    """One match, in a worker process. Top-level so it can be sent to other processes."""
+    pairing, mechanism, cfg, seed, trace_every = job
+    return run(pairing, mechanism, cfg, seed, trace_every)
+
+
+def play_all(cfg, seeds, keep_seeds=False, pool=None):
     """Every mechanism x pairing x seed. Returns per-pairing results for each sender.
+
+    Matches are independent, so with a process pool they run in parallel. Each match
+    seeds its own random numbers, so the results are identical either way.
 
     With keep_seeds, each cell also lists, per seed, the two senders' net value and
     delay, so the page can recompute every seed's equilibrium for any delay weight.
     """
+    jobs = [(pairing, mechanism, cfg, seed, 0)
+            for mechanism in MECHANISMS for pairing in PAIRINGS for seed in seeds]
+    outputs = iter(pool.map(_play, jobs, chunksize=2) if pool else map(_play, jobs))
     table = {}
     for mechanism in MECHANISMS:
         table[mechanism] = {}
         for pairing in PAIRINGS:
             per_seed = []
             for seed in seeds:
-                results, _ = run(pairing, mechanism, cfg, seed)
+                results, _ = next(outputs)
                 a, b = results
                 per_seed.append(dict(
                     a_value=a["value"], a_paid=a["paid"], a_delay=a["delay"],
@@ -402,37 +417,49 @@ def main():
     parser.add_argument("--report", type=Path, default=Path(__file__).with_name(
         "congestion_report.html"), help="Page to write the results into.")
     parser.add_argument("--no-report", action="store_true", help="Only print the results.")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1,
+                        help="Matches to run at once (default: one per CPU core; 1 = no parallelism).")
     args = parser.parse_args()
     if args.seeds < 2 or args.sweep_seeds < 2:
         parser.error("use at least 2 seeds so error bars can be computed")
     if args.buffer < 1 or args.ticks <= Config.warmup:
         parser.error(f"buffer must be positive and ticks above {Config.warmup}")
+    if args.jobs < 1:
+        parser.error("jobs must be at least 1")
 
-    cfg = Config(ticks=args.ticks, buffer=args.buffer)
-    seeds = range(args.seeds)
-    print(f"Playing {len(MECHANISMS) * len(PAIRINGS) * args.seeds} matches...")
-    table = play_all(cfg, seeds, keep_seeds=not args.no_report)
-    print_report(table)
-    if args.no_report:
-        return
+    started = time.perf_counter()
+    pool = ProcessPoolExecutor(max_workers=args.jobs) if args.jobs > 1 else None
+    try:
+        cfg = Config(ticks=args.ticks, buffer=args.buffer)
+        seeds = range(args.seeds)
+        print(f"Playing {len(MECHANISMS) * len(PAIRINGS) * args.seeds} matches "
+              f"on {args.jobs} {'core' if args.jobs == 1 else 'cores'}...")
+        table = play_all(cfg, seeds, keep_seeds=not args.no_report, pool=pool)
+        print_report(table)
+        if args.no_report:
+            print(f"\nDone in {time.perf_counter() - started:.1f} s")
+            return
 
-    print(f"\nSweeping buffer sizes {BUFFER_SWEEP}...")
-    sweep_cfg = replace(cfg, ticks=12000)
-    sweep = {str(size): play_all(replace(sweep_cfg, buffer=size), range(args.sweep_seeds))
-             for size in BUFFER_SWEEP}
+        print(f"\nSweeping buffer sizes {BUFFER_SWEEP}...")
+        sweep_cfg = replace(cfg, ticks=12000)
+        sweep = {str(size): play_all(replace(sweep_cfg, buffer=size), range(args.sweep_seeds),
+                                     pool=pool)
+                 for size in BUFFER_SWEEP}
 
-    traces = {}
-    for mechanism in MECHANISMS:
-        for pairing in PAIRINGS:
-            _, trace = run(pairing, mechanism, replace(cfg, ticks=4000, warmup=0), 1,
-                           trace_every=4)
-            traces[f"{mechanism}:{'-'.join(pairing)}"] = trace
+        trace_jobs = [(pairing, mechanism, replace(cfg, ticks=4000, warmup=0), 1, 4)
+                      for mechanism in MECHANISMS for pairing in PAIRINGS]
+        trace_out = pool.map(_play, trace_jobs) if pool else map(_play, trace_jobs)
+        traces = {f"{mechanism}:{'-'.join(pairing)}": trace
+                  for (pairing, mechanism, *_), (_, trace) in zip(trace_jobs, trace_out)}
+    finally:
+        if pool:
+            pool.shutdown()
 
     write_report(args.report, dict(config=asdict(cfg), seeds=args.seeds,
                                    generated=datetime.now().strftime("%Y-%m-%d %H:%M"),
                                    sweep_seeds=args.sweep_seeds, delay_weight=DELAY_WEIGHT,
                                    table=table, sweep=sweep, traces=traces))
-    print(f"Results written into {args.report}")
+    print(f"Results written into {args.report} in {time.perf_counter() - started:.1f} s")
 
 
 if __name__ == "__main__":
