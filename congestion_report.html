@@ -149,7 +149,8 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
     <a href="#simulation">1 · The simulation</a>
     <a href="#analysis">2 · Analysis</a>
     <a href="#explained">3 · How it works</a>
-    <a href="#conclusion">4 · Conclusion</a>
+    <a href="#real-world">4 · Real world</a>
+    <a href="#conclusion">5 · Conclusion</a>
   </nav>
 </header>
 <main>
@@ -167,6 +168,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
 <tr><th>Strength</th><td>Grabs bandwidth and holds it, especially against gentler senders.</td><td>Efficient and low-latency when everyone uses it.</td></tr>
 <tr><th>Weakness</th><td>High delay and loss for everyone sharing the link.</td><td>Backs off when an aggressive sender fills the queue, so it loses out to Reno. It can also misjudge the empty-network delay if it starts while the queue is full.</td></tr>
 <tr><th>In game terms</th><td>The “defect” strategy.</td><td>The “cooperate” strategy.</td></tr>
+<tr><th>Descendants today</th><td><b>CUBIC</b>, the default on Linux, Windows and macOS.</td><td>Its delay signal lives on in <b>Compound TCP</b>, <b>BBR</b> and <b>LEDBAT</b>. Vegas itself is rarely used. See <a href="#real-world">Section 4</a>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -348,7 +350,65 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
 </ul>
 
 <!-- ============================ SECTION 4 ============================ -->
-<p class="kicker" id="conclusion">Section 4</p>
+<p class="kicker" id="real-world">Section 4</p>
+<h2 style="margin-top:4px;border:0;padding:0">The real world: what happened to Reno and Vegas?</h2>
+<p>Vegas was proposed in 1994 and performed well in testing, yet it never became a default anywhere. Reno's loss-based approach won, and its successor <b>CUBIC</b> now carries most internet traffic. Delay-based ideas survived only in modified forms. This history matches what our simulation predicts.</p>
+
+<div class="card" style="overflow-x:auto">
+<table class="compare">
+<thead><tr><th>Algorithm</th><th>Family</th><th>How it works</th><th>Where it's used</th></tr></thead>
+<tbody>
+<tr><th><span class="mech-pill"><span class="swatch" style="background:var(--reno)"></span>CUBIC</span></th>
+<td>Reno successor (loss-based)</td>
+<td>Grows its window as a cubic function of the time since the last loss, so it climbs back fast on high-speed links. On a loss, it cuts the window by 30% instead of half.</td>
+<td>Default on <b>Linux</b> since 2006, <b>macOS</b> since OS X Yosemite (2014), and <b>Windows</b>, where it replaced Compound TCP in Windows 10 updates and Windows Server 2019. RFC 9438 (2023) calls it the most widely deployed TCP congestion control.<sup><a href="#src-1">1</a>,<a href="#src-2">2</a>,<a href="#src-3">3</a></sup></td></tr>
+<tr><th><span class="mech-pill"><span class="swatch" style="background:var(--vegas)"></span>Compound TCP</span></th>
+<td>Hybrid (loss + delay)</td>
+<td>Keeps two windows and sends with their sum: a Reno-like loss-based window, plus a Vegas-like delay-based window that grows while queues are short.</td>
+<td>Microsoft, shipped from Windows Vista onward. It was the default on Windows Server until Server 2019 switched to CUBIC.<sup><a href="#src-3">3</a>,<a href="#src-4">4</a></sup></td></tr>
+<tr><th><span class="mech-pill"><span class="swatch" style="background:var(--vegas)"></span>BBR</span></th>
+<td>Model-based (uses delay, not loss)</td>
+<td>Estimates the link's bandwidth and its minimum round-trip time, then sends at that rate instead of waiting for losses. Like Vegas, it treats rising delay as a warning, but it is built not to back down against loss-based senders.</td>
+<td><b>Google</b>: all public traffic from google.com and YouTube. In Linux since kernel 4.9. Version 3 is being standardized at the IETF.<sup><a href="#src-5">5</a>,<a href="#src-6">6</a>,<a href="#src-7">7</a></sup></td></tr>
+<tr><th><span class="mech-pill"><span class="swatch" style="background:var(--vegas)"></span>LEDBAT</span></th>
+<td>Delay-based, deliberately polite</td>
+<td>Like Vegas, it slows down as soon as queueing delay rises. Unlike Vegas, yielding to other traffic is the <i>goal</i>: it is meant for background transfers that should never slow down anything else.</td>
+<td><b>BitTorrent</b> (its µTP protocol), <b>Apple</b> software updates, and Microsoft's SCCM software distribution. Microsoft's improved LEDBAT++ is built into Windows.<sup><a href="#src-8">8</a>,<a href="#src-9">9</a></sup></td></tr>
+<tr><th><span class="mech-pill"><span class="swatch" style="background:var(--m-fq)"></span>FQ-CoDel</span></th>
+<td>Router or host mechanism (fair queuing)</td>
+<td>Gives each flow its own queue and serves them in turn, like our fair-queuing mechanism. It also drops packets early when a queue's delay stays high.</td>
+<td>The default queueing discipline in systemd-based Linux systems (since systemd 217), Ubuntu, and Debian's kernel (since 2022).<sup><a href="#src-10">10</a>,<a href="#src-11">11</a></sup></td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>How this connects to our results</h3>
+<ul>
+  <li><b>Vegas lost the deployment game, as our prisoner's dilemma predicts.</b> With no mechanism, a Vegas sender facing Reno got only <span data-c="fifo_vegas_share"></span> of the link. Nobody wants to be the first to switch to the polite algorithm and lose bandwidth to everyone who didn't.</li>
+  <li><b>Delay-based ideas survived by no longer playing pure “cooperate”.</b> Compound TCP adds a loss-based window, and BBR refuses to back down to loss-based flows. Both keep Vegas's low-delay benefit without its losing position against Reno-style senders. In game terms, they are new strategies designed to avoid being exploited.</li>
+  <li><b>LEDBAT turns Vegas's weakness into a feature.</b> For background downloads, losing to other traffic is the point. A system update should step aside for a video call. Here, “cooperating” is what the user actually wants.</li>
+  <li><b>Fair queuing is real, and widely deployed.</b> FQ-CoDel is essentially our second mechanism. Our results suggest why it matters: under fair queuing, aggressive sending stops paying, and delay-sensitive traffic is protected no matter what the other flows do.</li>
+  <li><b>Bandwidth auctions remain mostly a research idea.</b> Economists proposed pricing congestion in the 1990s (for example MacKie-Mason and Varian's “smart market”), but the internet doesn't run a per-packet auction. That is partly because of the overhead our auction also showed: idle slots and payments to track.</li>
+</ul>
+
+<h3 id="sources">Sources</h3>
+<ol class="small">
+  <li id="src-1">RFC 9438, “CUBIC for Fast and Long-Distance Networks” (IETF, 2023). <a href="https://www.rfc-editor.org/rfc/rfc9438.html">rfc-editor.org/rfc/rfc9438</a></li>
+  <li id="src-2">“CUBIC TCP”, Wikipedia: Linux 2.6.19 default, OS X Yosemite, and Windows 10 1709 adoption. <a href="https://en.wikipedia.org/wiki/CUBIC_TCP">en.wikipedia.org/wiki/CUBIC_TCP</a></li>
+  <li id="src-3">Microsoft Networking Blog, “Top 10 Networking Features in Windows Server 2019: #8 A Faster, Safer Internet” (2018). <a href="https://techcommunity.microsoft.com/t5/Networking-Blog/Top-10-Networking-Features-in-Windows-Server-2019-8-A-Faster/ba-p/339749">techcommunity.microsoft.com</a></li>
+  <li id="src-4">“Compound TCP”, Wikipedia. <a href="https://en.wikipedia.org/wiki/Compound_TCP">en.wikipedia.org/wiki/Compound_TCP</a></li>
+  <li id="src-5">Cardwell et al., “BBR: Congestion-Based Congestion Control”, ACM Queue (2016). Summary: <a href="https://blog.acolyer.org/2017/03/31/bbr-congestion-based-congestion-control/">blog.acolyer.org</a></li>
+  <li id="src-6">IETF draft, “BBR Congestion Control” (BBRv3). <a href="https://datatracker.ietf.org/doc/html/draft-ietf-ccwg-bbr-00">datatracker.ietf.org</a></li>
+  <li id="src-7">Measurement study stating BBR serves all public google.com and YouTube traffic (2024). <a href="https://pure.mpg.de/pubman/item/item_3621301_1/component/file_3621302/3673422.3674889.pdf">pure.mpg.de</a></li>
+  <li id="src-8">RFC 6817, “Low Extra Delay Background Transport (LEDBAT)”, and its deployments (Wikipedia). <a href="https://en.wikipedia.org/wiki/LEDBAT">en.wikipedia.org/wiki/LEDBAT</a></li>
+  <li id="src-9">IETF draft, “LEDBAT++: Congestion Control for Background Traffic” (Microsoft). <a href="https://datatracker.ietf.org/doc/draft-irtf-iccrg-ledbat-plus-plus/">datatracker.ietf.org</a></li>
+  <li id="src-10">RFC 8290, “The Flow Queue CoDel Packet Scheduler and Active Queue Management Algorithm” (2018). <a href="https://www.rfc-editor.org/rfc/rfc8290.html">rfc-editor.org/rfc/rfc8290</a></li>
+  <li id="src-11">Debian bug #890343, making fq_codel the default qdisc (systemd and Debian kernel history). <a href="https://lists.debian.org/debian-kernel/2021/01/msg00070.html">lists.debian.org</a>; Ubuntu bug 1436945. <a href="https://bugs.launchpad.net/ubuntu/+source/linux/+bug/1436945">bugs.launchpad.net</a></li>
+</ol>
+<p class="small muted">Some deployment details come from secondary sources such as Wikipedia and bug trackers, and defaults change over time. Check the primary documentation before quoting exact versions or dates in the paper.</p>
+
+<!-- ============================ SECTION 5 ============================ -->
+<p class="kicker" id="conclusion">Section 5</p>
 <h2 style="margin-top:4px;border:0;padding:0">Conclusion: when is Reno the right choice?</h2>
 <p class="small muted">All figures below use the default delay weight (<span data-c="k"></span>) and <span data-c="seeds"></span> seeds per match. They don't change with the slider in Section 2.</p>
 
