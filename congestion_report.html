@@ -149,6 +149,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
     <a href="#simulation">1 · The simulation</a>
     <a href="#analysis">2 · Analysis</a>
     <a href="#explained">3 · How it works</a>
+    <a href="#conclusion">4 · Conclusion</a>
   </nav>
 </header>
 <main>
@@ -335,6 +336,49 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
   <li>In the auction, senders bid truthfully each round and ask for their current window. We do not model a sender that games its requests across rounds.</li>
   <li>Simulated with <code>congestion_game.py</code>. Rerun <code>python congestion_game.py</code> to regenerate every number on this page.</li>
 </ul>
+
+<!-- ============================ SECTION 4 ============================ -->
+<p class="kicker" id="conclusion">Section 4</p>
+<h2 style="margin-top:4px;border:0;padding:0">Conclusion: when is Reno the right choice?</h2>
+<p class="small muted">All figures below use the default delay weight (<span data-c="k"></span>) and <span data-c="seeds"></span> seeds per match. They don't change with the slider in Section 2.</p>
+
+<div class="callout">
+  <p style="font-size:18px"><b>Short answer:</b> a single sender on an ordinary router should pick <b>Reno</b>. It wins no matter what the other sender does. But when <i>both</i> senders reason that way, both end up worse off than if both had picked <b>Vegas</b>. And once the router applies either of our mechanisms, Reno stops paying and Vegas becomes the better choice for everyone.</p>
+</div>
+
+<h3><span class="mech-pill"><span class="swatch" style="background:var(--reno)"></span>Reno wins over Vegas when…</span></h3>
+<ol>
+  <li><b>The router has no mechanism (a plain shared queue).</b> When Reno meets Vegas, Reno takes <b data-c="fifo_reno_share"></b> of the link and Vegas gets <b data-c="fifo_vegas_share"></b>. Vegas reads the queue Reno builds as congestion and backs off.</li>
+  <li><b>You are only looking out for yourself.</b> Reno is a <b>dominant strategy</b>: it is better no matter what the other sender picks.
+    <ul>
+      <li>If the other sender uses Vegas, Reno earns <b data-c="fifo_rv"></b> against Vegas's <b data-c="fifo_vv"></b> (<span data-c="fifo_gain_vs_v"></span>).</li>
+      <li>If the other sender uses Reno, Reno earns <b data-c="fifo_rr"></b>, while Vegas would earn just <b data-c="fifo_vr"></b>.</li>
+    </ul></li>
+  <li><b>The router's buffer is medium-sized.</b> At the default delay weight, switching to Reno pays for buffers of <b data-c="tempt_default"></b> packets. With a tiny buffer (5 packets), Reno's constant drops leave it worse off (<span data-c="tempt_5"></span>). With a very large buffer (120 packets), Reno's own queueing delay costs more than the extra bandwidth is worth (<span data-c="tempt_120"></span>).</li>
+  <li><b>You care about bandwidth more than delay.</b> If waiting costs nothing (weight 0), Reno pays for buffers of <b data-c="tempt_zero"></b> packets. If waiting matters twice as much (weight 0.5), that shrinks to <b data-c="tempt_half"></b>.</li>
+</ol>
+
+<h3><span class="mech-pill"><span class="swatch" style="background:var(--vegas)"></span>Vegas wins over Reno when…</span></h3>
+<ol>
+  <li><b>You judge by the outcome for everyone.</b> With no mechanism, if both senders use Vegas they earn <b data-c="fifo_vv_total"></b> in total, against <b data-c="fifo_rr_total"></b> when both use Reno. That is <b data-c="fifo_gap"></b> more, for the same <span data-c="fifo_util"></span> link use. Packets wait <b data-c="fifo_vv_delay"></b> on average instead of <b data-c="fifo_rr_delay"></b>. The equilibrium (both Reno) is still where the game ends up in <b data-c="fifo_robust"></b> seeds. That is the prisoner's dilemma.</li>
+  <li><b>The router uses fair queuing.</b> Reno can no longer take Vegas's share: the split is <span data-c="fq_split"></span>. Reno's extra packets only lengthen its own line, so its packets wait <b data-c="fq_reno_delay"></b> against Vegas's <b data-c="fq_vegas_delay"></b>. Against a Vegas sender, picking Reno earns <b data-c="fq_rv"></b> instead of <b data-c="fq_vv"></b>. Both Vegas is the equilibrium in <b data-c="fq_robust"></b> seeds.</li>
+  <li><b>The router runs the second-price auction.</b> Packets Reno sends beyond what it bought are dropped (<b data-c="auc_reno_loss"></b> of its packets), so Reno keeps halving its window. Against Vegas it gets only <b data-c="auc_reno_share"></b> of the link to Vegas's <b data-c="auc_vegas_share"></b>. Against a Vegas sender, picking Reno earns <b data-c="auc_rv"></b> instead of <b data-c="auc_vv"></b>. Both Vegas is the equilibrium in <b data-c="auc_robust"></b> seeds.</li>
+</ol>
+
+<h3>What this means</h3>
+<div class="card" style="overflow-x:auto">
+<table class="data">
+<thead><tr><th>Mechanism</th><th>Senders end up using</th><th>Total payoff</th><th>Link used</th><th>Avg. delay</th><th>Fairness</th></tr></thead>
+<tbody id="conclusion-table"></tbody>
+</table>
+</div>
+<ul>
+  <li><b>Reno is the selfish choice, Vegas is the cooperative one.</b> Without rules, self-interest picks Reno, and the network loses <span data-c="fifo_poa"></span> of the achievable total payoff.</li>
+  <li><b>Mechanism design fixes this.</b> Both mechanisms make the cooperative choice (Vegas) the selfish choice too, so nobody has to be asked to behave.</li>
+  <li><b>Fair queuing gives the best overall result</b> in our runs: <span data-c="fq_eq_total"></span> total payoff, <span data-c="fq_eq_util"></span> link use and <span data-c="fq_eq_delay"></span> delay. It needs no payments.</li>
+  <li><b>The auction trades some efficiency for allocating by value.</b> It reached <span data-c="auc_eq_total"></span> total payoff with <span data-c="auc_eq_util"></span> link use, but the lowest delay (<span data-c="auc_eq_delay"></span>). In every round trip, the sender that values the link more is served first.</li>
+</ul>
+<p class="small muted">Limits: two senders, one link, simplified versions of both algorithms. The buffer and delay-weight results show the conclusion depends on conditions, so it should be read as “under these assumptions”. Section 3 lists the full set.</p>
 </main>
 <div class="tooltip" id="tip" role="status"></div>
 
@@ -465,6 +509,7 @@ function init() {
   slider.addEventListener("input", update);
   update();
   setupAnimation();
+  renderConclusion();
   let resizeTimer;
   addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { update(); anim.resize(); }, 150); });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { update(); anim.draw(); });
@@ -787,6 +832,59 @@ function renderDetail(k) {
   }));
   document.getElementById("detail-table").innerHTML = `<table class="data"><thead><tr><th>Match</th><th>Sender</th><th>Link share</th><th>Delay (ms)</th><th>Loss</th><th>Value</th><th>Paid</th><th>Payoff</th></tr></thead><tbody>${rows.join("")}</tbody></table>
   <p class="small muted">Value, payments and payoff are per millisecond. A sender that used the whole link at average value would earn about 1.0.</p>`;
+}
+
+// Conclusion: fixed at the default delay weight so its statements don't move with the slider.
+function renderConclusion() {
+  const k = DATA.delay_weight, T = DATA.table, rtt = DATA.config.base_rtt;
+  const W = Object.fromEntries(MECHS.map(m => [m, equilibriumWelfare(T[m], k)]));
+  const F = W.fifo.M;
+  const ms = v => fmt(v * rtt, 1) + " ms";
+  const sizes = Object.keys(DATA.sweep).map(Number).sort((a, b) => a - b);
+  const tempt = (kk, size) => { const M = matrix(DATA.sweep[size].fifo, kk); return M.reno.vegas - M.vegas.vegas; };
+  const list = xs => xs.length === 0 ? "no size tested" : xs.length === 1 ? String(xs[0])
+    : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
+  const pays = kk => list(sizes.filter(s => tempt(kk, s) > 0));
+  const signed = v => (v > 0 ? "+" : "") + fmt(v);
+  const robust = m => {
+    const target = W[m].worstEq ? W[m].worstEq.profile[0] + W[m].worstEq.profile[1] : "";
+    const hits = seedMatrices(T[m], k).filter(M => nash(M).some(([r, c]) => r + c === target)).length;
+    return `${hits} of ${DATA.seeds}`;
+  };
+  const fifoRR = W.fifo.worstEq, fifoBest = W.fifo.best;
+  const rrCell = T.fifo["reno-reno"], vvCell = T.fifo["vegas-vegas"];
+  const fqRV = T.fq["reno-vegas"], aucRV = T.auction["reno-vegas"];
+  const v = {
+    k: k.toFixed(2), seeds: DATA.seeds,
+    fifo_reno_share: pct(T.fifo["reno-vegas"].a_throughput), fifo_vegas_share: pct(T.fifo["reno-vegas"].b_throughput),
+    fifo_rv: fmt(F.reno.vegas), fifo_vv: fmt(F.vegas.vegas), fifo_rr: fmt(F.reno.reno), fifo_vr: fmt(F.vegas.reno),
+    fifo_gain_vs_v: `${pct(F.reno.vegas / F.vegas.vegas - 1)} more`,
+    tempt_default: pays(k), tempt_zero: pays(0), tempt_half: pays(0.5),
+    tempt_5: signed(tempt(k, sizes[0])), tempt_120: signed(tempt(k, sizes[sizes.length - 1])),
+    fifo_vv_total: fmt(2 * F.vegas.vegas), fifo_rr_total: fmt(2 * F.reno.reno),
+    fifo_gap: pct(F.vegas.vegas / F.reno.reno - 1),
+    fifo_util: pct((rrCell.utilization + vvCell.utilization) / 2),
+    fifo_vv_delay: ms(vvCell.mean_delay), fifo_rr_delay: ms(rrCell.mean_delay),
+    fifo_robust: robust("fifo"),
+    fifo_poa: fifoRR ? pct(1 - fifoRR.total / fifoBest.total) : "–",
+    fq_split: `${pct(fqRV.a_throughput)} / ${pct(fqRV.b_throughput)}`,
+    fq_reno_delay: ms(fqRV.a_delay), fq_vegas_delay: ms(fqRV.b_delay),
+    fq_rv: fmt(W.fq.M.reno.vegas), fq_vv: fmt(W.fq.M.vegas.vegas), fq_robust: robust("fq"),
+    auc_reno_loss: pct(aucRV.a_loss, 1), auc_reno_share: pct(aucRV.a_throughput), auc_vegas_share: pct(aucRV.b_throughput),
+    auc_rv: fmt(W.auction.M.reno.vegas), auc_vv: fmt(W.auction.M.vegas.vegas), auc_robust: robust("auction"),
+  };
+  for (const m of ["fq", "auction"]) {
+    const e = W[m].worstEq, key = m === "fq" ? "fq" : "auc";
+    v[key + "_eq_total"] = e ? fmt(e.total, 2) : "–";
+    v[key + "_eq_util"] = e ? pct(e.utilization) : "–";
+    v[key + "_eq_delay"] = e ? ms(e.delay) : "–";
+  }
+  document.querySelectorAll("[data-c]").forEach(n => { if (v[n.dataset.c] !== undefined) n.textContent = v[n.dataset.c]; });
+  document.getElementById("conclusion-table").innerHTML = MECHS.map(m => {
+    const e = W[m].worstEq;
+    if (!e) return `<tr><td>${MECH_NAME[m]}</td><td colspan="5">No pure equilibrium</td></tr>`;
+    return `<tr><td>${swatch(color("m-" + m))} ${MECH_NAME[m]}</td><td>${profileName(e.profile)}</td><td>${fmt(e.total, 2)}</td><td>${pct(e.utilization)}</td><td>${ms(e.delay)}</td><td>${fmt(e.fairness, 2)}</td></tr>`;
+  }).join("");
 }
 
 function renderPlainEnglishBindings(W) {
