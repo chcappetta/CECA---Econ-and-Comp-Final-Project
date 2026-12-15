@@ -97,6 +97,17 @@ button.play {
 label.inline { font-size: 14px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 8px; }
 input[type=range] { accent-color: var(--reno); }
 canvas#net { width: 100%; height: 330px; display: block; }
+.howto { margin-top: 12px; }
+.howto ul { margin: 6px 0 0; padding-left: 20px; }
+.howto li { margin: 2px 0; }
+.verdict { margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--page); }
+.verdict .head { font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
+.verdict .winner { font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.verdict table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.verdict th, .verdict td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+.verdict th:first-child, .verdict td:first-child { text-align: left; }
+.verdict th { color: var(--ink-2); font-weight: 500; }
+.verdict .why { font-size: 13px; color: var(--ink-2); margin: 8px 0 0; }
 .watch { border-left: 3px solid var(--axis); padding: 4px 0 4px 14px; margin: 12px 0 0; color: var(--ink); }
 .counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
 .counter { font-size: 14px; color: var(--ink-2); }
@@ -201,8 +212,17 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
   <p class="watch" id="watch"></p>
   <div class="counters" id="counters"></div>
   <h3 style="margin-top:24px">Congestion window over time</h3>
-  <p class="small muted" style="margin-top:0">How many packets each sender allows itself to have in flight. Reno's sawtooth is “grow until a drop, then halve”.</p>
   <div class="chart" id="live-cwnd"></div>
+  <details class="howto" open><summary>How to read this chart</summary>
+  <ul class="small">
+    <li><b>Each line is one sender's window:</b> how many packets it lets itself have in flight at once. Think of it as the sender's speed knob. <span class="key" style="margin:0 0 0 4px"><span class="swatch" style="background:var(--reno)"></span>Reno</span> <span class="key" style="margin:0"><span class="swatch" style="background:var(--vegas)"></span>Vegas</span></li>
+    <li><b>Sawtooth</b> (slow climb, then a sudden drop to half): Reno adding a packet each round trip until one is lost, then halving. Each drop is a lost packet.</li>
+    <li><b>Flat line:</b> Vegas holding a steady size where only a few of its packets wait in the queue.</li>
+    <li><b>Spike at the start:</b> both senders doubling their window until they detect congestion (“slow start”).</li>
+    <li><b>A higher line does not mean that sender is winning.</b> The link carries only one packet per millisecond in total. Packets beyond that just wait in the queue. To see who is actually better off, use the verdict below the chart.</li>
+  </ul>
+</details>
+  <div id="live-verdict"></div>
 </div>
 
 <!-- ============================ SECTION 2 ============================ -->
@@ -230,7 +250,16 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
 </div>
 
 <h3>3. Windows over time when Reno meets Vegas</h3>
-<p>The first 4 seconds of one match (seed 1) under each mechanism. Same scale on every panel.</p>
+<p>The first 4 seconds of one match (seed 1) under each mechanism, all on the same scale. Under each panel, a verdict shows who is <b>actually better off</b> in that mechanism, averaged over all seeds. Payoff = value delivered − payments − delay weight × waiting.</p>
+<details class="howto"><summary>How to read this chart</summary>
+  <ul class="small">
+    <li><b>Each line is one sender's window:</b> how many packets it lets itself have in flight at once. Think of it as the sender's speed knob. <span class="key" style="margin:0 0 0 4px"><span class="swatch" style="background:var(--reno)"></span>Reno</span> <span class="key" style="margin:0"><span class="swatch" style="background:var(--vegas)"></span>Vegas</span></li>
+    <li><b>Sawtooth</b> (slow climb, then a sudden drop to half): Reno adding a packet each round trip until one is lost, then halving. Each drop is a lost packet.</li>
+    <li><b>Flat line:</b> Vegas holding a steady size where only a few of its packets wait in the queue.</li>
+    <li><b>Spike at the start:</b> both senders doubling their window until they detect congestion (“slow start”).</li>
+    <li><b>A higher line does not mean that sender is winning.</b> The link carries only one packet per millisecond in total. Packets beyond that just wait in the queue. To see who is actually better off, use the verdict below the chart.</li>
+  </ul>
+</details>
 <div class="card">
   <div style="margin-bottom:8px"><span class="key"><span class="swatch" style="background:var(--reno)"></span>Reno</span><span class="key"><span class="swatch" style="background:var(--vegas)"></span>Vegas</span></div>
   <div class="small-multiples" id="cwnd-multiples"></div>
@@ -571,7 +600,8 @@ function renderAnalysis(k) {
   renderTiles(W, k);
   renderMatrices(W);
   renderShare();
-  renderCwndMultiples();
+  renderCwndMultiples(k);
+  renderLiveVerdict();
   renderWelfare(W);
   renderSweep(k);
   renderRobust(k);
@@ -710,7 +740,48 @@ function lineChart(box, opts) {
   return { svg, xs, ys, m, width, height };
 }
 
-function renderCwndMultiples() {
+// Who is better off in a given mechanism and pairing, from all seeds, at delay weight k.
+function verdictHTML(m, pair, k, heading, compact = false) {
+  const c = DATA.table[m][pair], rtt = DATA.config.base_rtt;
+  const [algA, algB] = pair.split("-");
+  const rows = [["a", algA, "A"], ["b", algB, "B"]].map(([w, alg, tag]) => ({
+    tag, alg, share: c[w + "_throughput"], wait: c[w + "_delay"] * rtt, loss: c[w + "_loss"], paid: c[w + "_paid"], pay: side(c, w, k),
+  }));
+  const [ra, rb] = rows;
+  const diff = ra.pay - rb.pay;
+  let winner, why;
+  if (algA === algB) {
+    winner = `${swatch(color(algA))} Same algorithm on both sides`;
+    why = `Both senders use ${ALG_NAME[algA]}, so any gap between them is luck of timing. Compare against the Reno vs Vegas matchup to see which algorithm does better.`;
+  } else if (Math.abs(diff) < 0.01) {
+    winner = `About even`;
+    why = "Their payoffs are within 0.01 of each other.";
+  } else {
+    const w = diff > 0 ? ra : rb, l = diff > 0 ? rb : ra;
+    winner = `${swatch(color(w.alg))} Better off: ${ALG_NAME[w.alg]}`;
+    const reasons = [];
+    if (w.share - l.share > 0.03) reasons.push(`more of the link (${pct(w.share)} vs ${pct(l.share)})`);
+    else if (Math.abs(w.share - l.share) <= 0.03) reasons.push(`the same share of the link (${pct(w.share)} each)`);
+    if (l.wait - w.wait > 2) reasons.push(`much shorter waits (${fmt(w.wait, 1)} ms vs ${fmt(l.wait, 1)} ms)`);
+    if (l.loss - w.loss > 0.01) reasons.push(`fewer drops (${pct(w.loss, 1)} vs ${pct(l.loss, 1)})`);
+    if (w.share < l.share - 0.03) reasons.push(`despite getting less of the link (${pct(w.share)} vs ${pct(l.share)})`);
+    why = `${ALG_NAME[w.alg]} gets ${joinList(reasons.length ? reasons : ["a higher payoff"])}.`;
+  }
+  return `<div class="verdict">${heading ? `<div class="head">${heading}</div>` : ""}
+    <div class="winner">${winner}</div>
+    <table><thead><tr><th>${compact ? "" : "Sender"}</th><th>Share</th><th>Wait${compact ? "" : " (ms)"}</th><th>Drops</th>${m === "auction" ? "<th>Paid</th>" : ""}<th>Payoff</th></tr></thead><tbody>${
+      rows.map(r => `<tr><td>${swatch(color(r.alg))} ${compact ? "" : r.tag + " · "}${ALG_NAME[r.alg]}</td><td>${pct(r.share)}</td><td>${fmt(r.wait, compact ? 0 : 1)}${compact ? " ms" : ""}</td><td>${pct(r.loss, compact ? 0 : 1)}</td>${m === "auction" ? `<td>${fmt(r.paid, 2)}</td>` : ""}<td><b>${fmt(r.pay, compact ? 2 : 3)}</b></td></tr>`).join("")}</tbody></table>
+    <p class="why">${why}${compact ? "" : ` Payoff = value delivered − payments − ${k.toFixed(2)} × waiting.`}</p></div>`;
+}
+
+function renderLiveVerdict() {
+  if (!anim.trace) return;
+  const k = Number(document.getElementById("kappa").value);
+  document.getElementById("live-verdict").innerHTML = verdictHTML(anim.mech, anim.pair, k,
+    `Who is better off in ${PAIR_NAME[anim.pair]} under ${MECH_LOWER[anim.mech]}: averaged over all ${DATA.seeds} seeds, not just this animation`);
+}
+
+function renderCwndMultiples(k) {
   const box = document.getElementById("cwnd-multiples");
   box.innerHTML = "";
   const traces = MECHS.map(m => DATA.traces[`${m}:reno-vegas`]);
@@ -731,6 +802,7 @@ function renderCwndMultiples() {
         { name: "Vegas", color: color("vegas"), values: t.cwnd.map(c => c[1]) },
       ],
     });
+    div.insertAdjacentHTML("beforeend", verdictHTML(m, "reno-vegas", k, "", true));
   });
 }
 
@@ -1336,6 +1408,7 @@ function loadTrace() {
   document.getElementById("watch").textContent = WATCH[`${anim.mech}:${anim.pair}`] + " " + traceOutcome(t);
   anim.liveChart = null;
   drawFrame();
+  renderLiveVerdict();
 }
 
 function tick() {
