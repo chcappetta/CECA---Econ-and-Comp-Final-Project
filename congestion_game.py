@@ -24,6 +24,7 @@ import json
 import math
 import re
 from collections import deque
+from datetime import datetime
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from random import Random
@@ -428,6 +429,7 @@ def main():
             traces[f"{mechanism}:{'-'.join(pairing)}"] = trace
 
     write_report(args.report, dict(config=asdict(cfg), seeds=args.seeds,
+                                   generated=datetime.now().strftime("%Y-%m-%d %H:%M"),
                                    sweep_seeds=args.sweep_seeds, delay_weight=DELAY_WEIGHT,
                                    table=table, sweep=sweep, traces=traces))
     print(f"Results written into {args.report}")
