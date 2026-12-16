@@ -688,13 +688,25 @@ function renderShare() {
 }
 
 // Generic line chart with crosshair tooltip and end labels.
+// Round tick values from 0 to the end of a time series, every `every` ms.
+function timeTicks(end, every) {
+  const out = [];
+  for (let v = 0; v <= end + 1e-9; v += every) out.push(v);
+  return out;
+}
+
 function lineChart(box, opts) {
   box.innerHTML = "";
   const width = box.clientWidth || 600, height = opts.height || 220;
   const m = { l: 44, r: opts.endLabels ? 96 : 12, t: opts.title ? 26 : 10, b: 34 };
   const svg = el("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": opts.aria || "" }, box);
   const n = opts.x.length;
-  const xs = opts.xScale || (i => m.l + (n === 1 ? 0 : i * (width - m.l - m.r) / (n - 1)));
+  // Numeric axes place points by their value (optionally through a transform such as log);
+  // otherwise points are spaced evenly by position.
+  const tf = opts.xTransform || (v => v);
+  const lo = tf(opts.xMin ?? opts.x[0]), hi = tf(opts.xMax ?? opts.x[n - 1]);
+  const xv = v => m.l + (tf(v) - lo) / (hi - lo || 1) * (width - m.l - m.r);
+  const xs = opts.xNumeric ? (i => xv(opts.x[i])) : (i => m.l + (n === 1 ? 0 : i * (width - m.l - m.r) / (n - 1)));
   const yMin = opts.yMin ?? 0, yMax = opts.yMax;
   const ys = v => height - m.b - (v - yMin) / (yMax - yMin) * (height - m.t - m.b);
   if (opts.title) text(svg, m.l, 14, opts.title, { class: "strong", style: "font-size:13px;font-weight:600" });
@@ -703,7 +715,16 @@ function lineChart(box, opts) {
     text(svg, m.l - 6, ys(t) + 4, opts.yFormat ? opts.yFormat(t) : t, { "text-anchor": "end" });
   });
   el("line", { x1: m.l, x2: width - m.r, y1: height - m.b, y2: height - m.b, stroke: color("axis") }, svg);
-  (opts.xTicks || opts.x.map((_, i) => i)).forEach(i => text(svg, xs(i), height - m.b + 16, opts.xFormat ? opts.xFormat(opts.x[i]) : opts.x[i], { "text-anchor": "middle" }));
+  const xFmt = v => opts.xFormat ? opts.xFormat(v) : v;
+  if (opts.xTickValues) {
+    opts.xTickValues.forEach((v, i, a) => {
+      const anchor = i === 0 && xv(v) < m.l + 12 ? "start" : i === a.length - 1 && xv(v) > width - m.r - 12 ? "end" : "middle";
+      el("line", { x1: xv(v), x2: xv(v), y1: height - m.b, y2: height - m.b + 4, stroke: color("axis") }, svg);
+      text(svg, xv(v), height - m.b + 16, xFmt(v), { "text-anchor": anchor });
+    });
+  } else {
+    (opts.xTicks || opts.x.map((_, i) => i)).forEach(i => text(svg, xs(i), height - m.b + 16, xFmt(opts.x[i]), { "text-anchor": "middle" }));
+  }
   if (opts.xLabel) text(svg, (m.l + width - m.r) / 2, height - 2, opts.xLabel, { "text-anchor": "middle" });
   (opts.refs || []).forEach(r => {
     el("line", { x1: m.l, x2: width - m.r, y1: ys(r.y), y2: ys(r.y), stroke: color("ink-2"), "stroke-width": 1.5, "stroke-dasharray": "6 4" }, svg);
@@ -791,11 +812,9 @@ function renderCwndMultiples(k) {
     const t = traces[i];
     const div = divs[i];
     const x = t.cwnd.map((_, j) => (j + 1) * t.every);
-    const step = Math.ceil(x.length / 5);
     lineChart(div, {
       title: MECH_NAME[m], x, height: 200, yMax, aria: `Window over time, ${MECH_NAME[m]}`,
-      xTicks: x.map((_, j) => j).filter(j => (j + 1) % step === 0),
-      xFormat: v => (v / 1000).toFixed(1) + " s",
+      xNumeric: true, xMin: 0, xTickValues: timeTicks(x[x.length - 1], 1000), xFormat: v => (v / 1000) + " s",
       tipTitle: v => `${(v / 1000).toFixed(2)} s`, tipFormat: v => `${v} packets`,
       series: [
         { name: "Reno", color: color("reno"), values: t.cwnd.map(c => c[0]) },
@@ -846,7 +865,7 @@ function renderWelfare(W) {
   const charts = [
     { title: "Total payoff (both senders)", values: val(e => e.total), refs: Object.fromEntries(MECHS.map(m => [m, W[m].best.total])), format: v => fmt(v, 2) },
     { title: "Link used", values: val(e => e.utilization), max: 1, format: v => pct(v) },
-    { title: "Average queueing delay (ms)", values: val(e => e.delay * DATA.config.base_rtt), format: v => fmt(v, 1) },
+    { title: "Average queueing delay (ms)", values: val(e => e.delay * DATA.config.base_rtt), format: (v, axis) => fmt(v, axis ? 0 : 1) },
     { title: "Fairness (Jain index, 1 = even split)", values: val(e => e.fairness), max: 1, format: (v, axis) => fmt(v, axis ? 1 : 2) },
   ];
   const divs = charts.map(() => { const d = document.createElement("div"); d.className = "card chart"; d.style.margin = "0"; box.appendChild(d); return d; });
@@ -877,7 +896,8 @@ function renderSweep(k) {
     x: sizes, height: 280, yMin, yMax, endLabels: true, aria: "Temptation to switch to Reno by buffer size",
     yTicks: [yMin, yMin / 2, 0, yMax / 2, yMax].filter((v, i, a) => a.indexOf(v) === i),
     yFormat: v => (v > 0 ? "+" : "") + v.toFixed(2),
-    xFormat: v => v, xLabel: `Router buffer (packets); one round trip of data is ${DATA.config.base_rtt}`,
+    xNumeric: true, xTransform: Math.log, xTickValues: sizes,
+    xFormat: v => v, xLabel: `Router buffer (packets, log scale); one round trip of data is ${DATA.config.base_rtt}`,
     tipTitle: v => `Buffer ${v} packets`, tipFormat: v => (v > 0 ? "+" : "") + fmt(v),
     refs: [{ y: 0, label: "No temptation" }], series,
   });
@@ -1551,7 +1571,6 @@ function drawLiveChart(f) {
   if (!anim.liveChart) {
     const x = t.cwnd.map((_, j) => (j + 1) * t.every);
     const yMax = niceMax(Math.max(...t.cwnd.flat()));
-    const step = Math.ceil(x.length / 8);
     const sameAlg = algA === algB;
     const series = [
       { name: `A · ${ALG_NAME[algA]}`, color: color(algA), values: t.cwnd.map(c => c[0]) },
@@ -1559,7 +1578,7 @@ function drawLiveChart(f) {
     ];
     anim.liveChart = lineChart(box, {
       x, height: 200, yMax, aria: "Congestion window over time", series,
-      xTicks: x.map((_, j) => j).filter(j => (j + 1) % step === 0), xFormat: v => (v / 1000).toFixed(1) + " s",
+      xNumeric: true, xMin: 0, xTickValues: timeTicks(x[x.length - 1], 500), xFormat: v => (v / 1000).toFixed(1) + " s",
       tipTitle: v => `${(v / 1000).toFixed(2)} s`, tipFormat: v => `${v} packets`,
     });
     const svg = anim.liveChart.svg;
